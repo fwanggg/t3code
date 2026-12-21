@@ -23,7 +23,7 @@ function quoteProviderBinary(
   ) {
     return binaryPath;
   }
-  if (platform === "windows") return `& '${binaryPath.replaceAll("'", "''")}'`;
+  if (platform === "windows") return `& '${binaryPath.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
   if (platform === "darwin" || platform === "linux") {
     if (binaryPath.startsWith("~/") || binaryPath.startsWith("~\\")) {
       return `~/'${binaryPath.slice(2).replaceAll("'", `'"'"'`)}'`;
@@ -44,30 +44,11 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
   return "attention";
 }
 
-// These need no Node/npm and install where provider maintenance recognizes native binaries.
-const NATIVE_INSTALL_COMMANDS = {
-  claudeAgent: {
-    windows: "irm https://claude.ai/install.ps1 | iex",
-    posix: "curl -fsSL https://claude.ai/install.sh | bash",
-  },
-  codex: {
-    windows: "irm https://chatgpt.com/codex/install.ps1 | iex",
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
-  },
-} as const;
-
-export function resolveOnboardingProviderInstallCommand(
-  driver: keyof typeof NATIVE_INSTALL_COMMANDS,
-  platform: ExecutionEnvironmentPlatformOs,
-): string {
-  const commands = NATIVE_INSTALL_COMMANDS[driver];
-  return platform === "windows" ? commands.windows : commands.posix;
-}
-
 /**
- * The agents (other than Claude and Codex) that sign in with a command in a terminal: the program,
- * its arguments, and the step after the command when the command alone does not sign in. Pi has no
- * login command: /login in Pi signs in, and the command ends only when Pi ends.
+ * Shako build: the agents (other than Claude and Codex) that sign in with a command in a terminal:
+ * the program, its arguments, and the step after the command when the command alone does not sign
+ * in. T3 in a Shako VM runs on a computer with no browser, so Settings cannot sign them in. Pi has
+ * no login command: /login in Pi signs in, and the command ends only when Pi ends.
  */
 const TERMINAL_SIGN_IN = {
   kiro: { binary: "kiro-cli", args: "login --use-device-flow", nextStep: null },
@@ -84,16 +65,15 @@ export function terminalSignInNextStep(driver: string): string | null {
   return TERMINAL_SIGN_IN[driver as keyof typeof TERMINAL_SIGN_IN]?.nextStep ?? null;
 }
 
-/** True when the welcome page can sign in this agent with a command in a terminal. */
-export function hasTerminalSignIn(driver: string): boolean {
-  return driver === "claudeAgent" || driver === "codex" || driver in TERMINAL_SIGN_IN;
-}
-
+/**
+ * The terminal sign-in command for Claude Code, Codex, Kiro, OpenCode and Pi; other agents have
+ * none.
+ */
 export function resolveOnboardingProviderLoginCommand(
   provider: ServerProvider,
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
-): string {
+): string | null {
   const instance = settings.providerInstances[provider.instanceId];
 
   if (provider.driver === "claudeAgent") {
@@ -102,12 +82,11 @@ export function resolveOnboardingProviderLoginCommand(
     return `${quoteProviderBinary(binaryPath, "claude", platform)} auth login`;
   }
 
-  // Shako build: T3 runs in a VM and the browser is on another computer. A login that waits for the
-  // browser on localhost in the VM cannot finish, so each command uses the sign-in that shows a link
-  // and a code (or asks for a pasted code).
   if (provider.driver === "codex") {
     const config = decodeCodexSettings(instance?.config ?? {});
     const binaryPath = Option.isSome(config) ? config.value.binaryPath : "codex";
+    // Shako build: a device code. `codex login` waits for the browser on localhost:1455 in the VM,
+    // which the user's browser cannot reach.
     return `${quoteProviderBinary(binaryPath, "codex", platform)} login --device-auth`;
   }
 
@@ -121,5 +100,5 @@ export function resolveOnboardingProviderLoginCommand(
     return terminal.args ? `${command} ${terminal.args}` : command;
   }
 
-  return provider.driver;
+  return null;
 }
