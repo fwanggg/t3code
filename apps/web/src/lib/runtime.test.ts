@@ -26,7 +26,8 @@ describe("web runtime relay telemetry policy", () => {
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      // Shako build: relay spans stay local, also when the desktop app turns them on.
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",
