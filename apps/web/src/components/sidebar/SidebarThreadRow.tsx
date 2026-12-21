@@ -7,6 +7,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useTouchLongPress } from "~/hooks/useTouchLongPress";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -893,8 +894,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     if (props.wokeAt === null) return;
     onAcknowledgeWoke(threadRef, props.wokeAt);
   };
+  // On a touch screen, a hold opens the same menu, under the row so that the finger hides none of it.
+  const longPress = useTouchLongPress((point, row) => {
+    onContextMenu(threadRef, { x: point.x, y: row.getBoundingClientRect().bottom }, "mouse");
+  });
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
+    if (longPress.claimContextMenu()) return;
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
@@ -1362,6 +1368,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
                 onContextMenu={handleContextMenu}
+                {...longPress.handlers}
               />
             }
           >
@@ -1561,6 +1568,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
+              {...longPress.handlers}
             />
           }
         >
