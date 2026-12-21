@@ -20,6 +20,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { TOUCH_LONG_PRESS_MS } from "../hooks/useTouchLongPress";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
@@ -265,7 +266,7 @@ describe("sidebar thread rename", () => {
 });
 
 describe("sidebar thread menu", () => {
-  it("tells the menu whether the keyboard opened it", async () => {
+  function mockOneThread() {
     const activeProject = project("active");
     const thread = threadShell(activeProject.id, 0);
     const threadRef = { environmentId: activeProject.environmentId, threadId: thread.id };
@@ -286,11 +287,18 @@ describe("sidebar thread menu", () => {
       routeDraftId: null,
       routeThreadRef: threadRef,
     });
-    await using screen = await render(
+    return show;
+  }
+  const renderSidebar = () =>
+    render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
+
+  it("tells the menu whether the keyboard opened it", async () => {
+    const show = mockOneThread();
+    await using screen = await renderSidebar();
     const row = screen.getByText("Thread 0").first();
     await expect.element(row).toBeInTheDocument();
     row.element().closest<HTMLElement>("[data-sidebar-row]")!.focus();
@@ -300,6 +308,82 @@ describe("sidebar thread menu", () => {
     await userEvent.click(row, { button: "right" });
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     expect(show.mock.lastCall?.[2]).toBe("mouse");
+  });
+
+  // Safari on iPhone sends touch events and no contextmenu event for a touch and hold.
+  function touchOn(row: HTMLElement) {
+    const send = (type: "touchstart" | "touchmove" | "touchend", x: number, y: number) => {
+      const touch = new Touch({ identifier: 1, target: row, clientX: x, clientY: y });
+      const held = type === "touchend" ? [] : [touch];
+      const event = new TouchEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        touches: held,
+        targetTouches: held,
+        changedTouches: [touch],
+      });
+      row.dispatchEvent(event);
+      return event;
+    };
+    return {
+      start: (x: number, y: number) => send("touchstart", x, y),
+      move: (x: number, y: number) => send("touchmove", x, y),
+      end: (x: number, y: number) => send("touchend", x, y),
+    };
+  }
+
+  it("opens the menu under the row on a touch and hold", async () => {
+    const show = mockOneThread();
+    await using screen = await renderSidebar();
+    const text = screen.getByText("Thread 0").first();
+    await expect.element(text).toBeInTheDocument();
+    const row = text.element().closest<HTMLElement>("[data-sidebar-row]")!;
+    const { left, top, bottom } = row.getBoundingClientRect();
+    const finger = touchOn(row);
+    using _timers = fakeTimers();
+    const hold = () => act(() => vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS));
+
+    // A tap and a scroll open no menu; the hold after them opens it once.
+    finger.start(left + 20, top + 5);
+    finger.end(left + 20, top + 5);
+    await hold();
+    finger.start(left + 20, top + 5);
+    finger.move(left + 20, top + 40);
+    await hold();
+    finger.end(left + 20, top + 40);
+    expect(show).not.toHaveBeenCalled();
+
+    finger.start(left + 20, top + 5);
+    await hold();
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    expect(show.mock.lastCall?.[1]).toEqual({ x: left + 20, y: bottom });
+    expect(finger.end(left + 20, top + 5).defaultPrevented).toBe(true);
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the menu once when Android also sends contextmenu during the hold", async () => {
+    const show = mockOneThread();
+    await using screen = await renderSidebar();
+    const text = screen.getByText("Thread 0").first();
+    await expect.element(text).toBeInTheDocument();
+    const row = text.element().closest<HTMLElement>("[data-sidebar-row]")!;
+    const { left, top } = row.getBoundingClientRect();
+    const finger = touchOn(row);
+    using _timers = fakeTimers();
+
+    finger.start(left + 20, top + 5);
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: left + 20,
+        clientY: top + 5,
+      }),
+    );
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTime(TOUCH_LONG_PRESS_MS));
+    finger.end(left + 20, top + 5);
+    expect(show).toHaveBeenCalledTimes(1);
   });
 });
 
