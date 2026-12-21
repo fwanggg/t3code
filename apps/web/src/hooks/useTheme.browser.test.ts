@@ -15,6 +15,8 @@ const realMatchMedia = window.matchMedia;
 
 async function loadThemeModuleWithSystemDark(systemDark: boolean) {
   localStorage.clear();
+  // Shako build: with no saved theme the app is dark, so save "system" to test the system path.
+  localStorage.setItem("t3code:theme", "system");
   document.documentElement.classList.remove("dark");
   const mq = new FakeMediaQueryList(systemDark);
   window.matchMedia = ((query: string) =>
