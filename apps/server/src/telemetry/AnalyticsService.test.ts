@@ -30,9 +30,7 @@ it.effect("records, flushes and reports owners without one HTTP request", () =>
           yield* analytics.record("server.boot.heartbeat", { threadCount: index, projectCount: 1 }),
         );
       }
-      answers.push(
-        yield* analytics.record("agent.feedback", { kind: "bug" }, { anonymous: true }),
-      );
+      answers.push(yield* analytics.record("agent.feedback", { kind: "bug" }, { anonymous: true }));
       yield* analytics.recordOwners(
         [
           { source: "connect", ownerId: "a".repeat(64) },
