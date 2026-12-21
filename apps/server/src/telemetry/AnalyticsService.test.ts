@@ -22,24 +22,31 @@ it.effect("records, flushes and reports owners without one HTTP request", () =>
       }),
     );
 
-    yield* Effect.gen(function* () {
+    const queued = yield* Effect.gen(function* () {
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const answers: Array<boolean> = [];
       for (let index = 0; index < 50; index++) {
-        yield* analytics.record("server.boot.heartbeat", { threadCount: index, projectCount: 1 });
+        answers.push(
+          yield* analytics.record("server.boot.heartbeat", { threadCount: index, projectCount: 1 }),
+        );
       }
+      answers.push(yield* analytics.record("agent.feedback", { kind: "bug" }, { anonymous: true }));
       yield* analytics.recordOwners(
         [
-          { source: "claude", ownerId: "a".repeat(64) },
-          { source: "openai", ownerId: "b".repeat(64) },
+          { source: "connect", ownerId: "a".repeat(64) },
+          { source: "device", ownerId: "b".repeat(64) },
         ],
         "server",
       );
       yield* analytics.flush;
+      return answers;
     }).pipe(
       Effect.provide(needsNothing),
       Effect.provideService(HttpClient.HttpClient, recordingClient),
     );
 
     assert.deepStrictEqual(requests, []);
+    // No event is queued, so callers keep their local copy and mark it as not sent.
+    assert.isTrue(queued.every((answer) => answer === false));
   }),
 );

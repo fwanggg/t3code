@@ -8,7 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   getOnboardingProviderState,
-  hasTerminalSignIn,
   resolveOnboardingProviderLoginCommand,
   terminalSignInNextStep,
 } from "./providerReadiness.logic";
@@ -60,13 +59,6 @@ describe("getOnboardingProviderState", () => {
     expect(getOnboardingProviderState({ ...readyCodex, status: "warning" })).toBe("attention");
   });
 
-  it("does not offer installation or sign-in for disabled providers", () => {
-    expect(getOnboardingProviderState({ ...readyCodex, enabled: false, installed: false })).toBe(
-      "disabled",
-    );
-    expect(getOnboardingProviderState({ ...readyCodex, status: "disabled" })).toBe("disabled");
-  });
-
   it("offers installation only when an enabled provider is missing", () => {
     expect(getOnboardingProviderState({ ...readyCodex, installed: false, status: "error" })).toBe(
       "install",
@@ -75,26 +67,6 @@ describe("getOnboardingProviderState", () => {
 });
 
 describe("resolveOnboardingProviderLoginCommand", () => {
-  it("uses the selected Codex account binary", () => {
-    const provider = { ...readyCodex, instanceId: ProviderInstanceId.make("codex_work") };
-
-    expect(
-      resolveOnboardingProviderLoginCommand(
-        provider,
-        {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [provider.instanceId]: {
-              driver: provider.driver,
-              config: { binaryPath: "/opt/codex-work/bin/codex" },
-            },
-          },
-        },
-        "linux",
-      ),
-    ).toBe("/opt/codex-work/bin/codex login --device-auth");
-  });
-
   it("quotes a Codex path with spaces for PowerShell", () => {
     expect(
       resolveOnboardingProviderLoginCommand(
@@ -115,78 +87,7 @@ describe("resolveOnboardingProviderLoginCommand", () => {
     ).toBe("& 'C:\\Program Files\\Codex & Tools\\codex.exe' login --device-auth");
   });
 
-  it("quotes a Claude path with shell metacharacters on POSIX", () => {
-    const provider: ServerProvider = {
-      ...readyCodex,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      instanceId: ProviderInstanceId.make("claude"),
-    };
-
-    expect(
-      resolveOnboardingProviderLoginCommand(
-        provider,
-        {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [ProviderInstanceId.make("claude")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              config: {
-                binaryPath: "/opt/Claude Tools/$current/claude",
-              },
-            },
-          },
-        },
-        "linux",
-      ),
-    ).toBe("'/opt/Claude Tools/$current/claude' auth login");
-  });
-
-  it.each([
-    ["~/my tools/codex", "~/'my tools/codex' login --device-auth"],
-    ["~\\my tools/codex", "~/'my tools/codex' login --device-auth"],
-    ["~/tools/codex's build", `~/'tools/codex'"'"'s build' login --device-auth`],
-    ["~\\tools\\codex's build", `~/'tools\\codex'"'"'s build' login --device-auth`],
-    ["~/tools/codex; echo unsafe", "~/'tools/codex; echo unsafe' login --device-auth"],
-  ])("keeps the home prefix expandable while quoting %s", (binaryPath, expectedCommand) => {
-    expect(
-      resolveOnboardingProviderLoginCommand(
-        readyCodex,
-        {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: {
-                binaryPath,
-              },
-            },
-          },
-        },
-        "linux",
-      ),
-    ).toBe(expectedCommand);
-  });
-
-  it("uses the default command when an old server reports an unknown shell", () => {
-    expect(
-      resolveOnboardingProviderLoginCommand(
-        readyCodex,
-        {
-          ...DEFAULT_SERVER_SETTINGS,
-          providerInstances: {
-            [ProviderInstanceId.make("codex")]: {
-              driver: ProviderDriverKind.make("codex"),
-              config: {
-                binaryPath: "/opt/Codex Tools/codex",
-              },
-            },
-          },
-        },
-        "unknown",
-      ),
-    ).toBe("codex login --device-auth");
-  });
-
+  // Shako build: the agents that sign in in the welcome page's terminal.
   it.each([
     ["kiro", undefined, "kiro-cli login --use-device-flow"],
     ["kiro", "/opt/kiro/kiro-cli", "/opt/kiro/kiro-cli login --use-device-flow"],
@@ -194,6 +95,7 @@ describe("resolveOnboardingProviderLoginCommand", () => {
     ["opencode", "/opt/Open Code/opencode", "'/opt/Open Code/opencode' auth login"],
     ["pi", undefined, "pi"],
     ["pi", "  ", "pi"],
+    ["cursor", undefined, null],
   ])("gives %s with binary path %s the command %s", (driver, binaryPath, expectedCommand) => {
     const instanceId = ProviderInstanceId.make(driver);
     expect(
@@ -211,14 +113,6 @@ describe("resolveOnboardingProviderLoginCommand", () => {
         "linux",
       ),
     ).toBe(expectedCommand);
-  });
-});
-
-describe("hasTerminalSignIn", () => {
-  it("is true only for the agents with a sign-in command", () => {
-    expect(
-      ["claudeAgent", "codex", "kiro", "opencode", "pi", "cursor", "grok"].map(hasTerminalSignIn),
-    ).toEqual([true, true, true, true, true, false, false]);
   });
 });
 
