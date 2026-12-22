@@ -790,9 +790,13 @@ describe("sidebar thread menu by touch", () => {
 
   // Safari on iPhone sends touch events and no contextmenu event for a touch and hold.
   function touchOn(row: HTMLElement) {
-    const send = (type: "touchstart" | "touchmove" | "touchend", x: number, y: number) => {
+    const send = (
+      type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+      x: number,
+      y: number,
+    ) => {
       const touch = new Touch({ identifier: 1, target: row, clientX: x, clientY: y });
-      const held = type === "touchend" ? [] : [touch];
+      const held = type === "touchend" || type === "touchcancel" ? [] : [touch];
       const event = new TouchEvent(type, {
         bubbles: true,
         cancelable: true,
@@ -807,8 +811,149 @@ describe("sidebar thread menu by touch", () => {
       start: (x: number, y: number) => send("touchstart", x, y),
       move: (x: number, y: number) => send("touchmove", x, y),
       end: (x: number, y: number) => send("touchend", x, y),
+      cancel: () => send("touchcancel", 0, 0),
     };
   }
+
+  it("reveals Settle and Snooze on a left swipe and settles only on full release", async () => {
+    const show = mockOneThread();
+    const environmentId = EnvironmentId.make("local");
+    const threadId = ThreadId.make("thread-0");
+    const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    using stack = new DisposableStack();
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
+    stack.defer(() => {
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+      ThreadUndo.invalidate("settle", scopedThreadKey({ environmentId, threadId }));
+    });
+    await using screen = await renderSidebar();
+    const row = screen
+      .getByText("Thread 0")
+      .first()
+      .element()
+      .closest<HTMLElement>("[data-sidebar-row]")!;
+    const finger = touchOn(row);
+    const { right, top, width } = row.getBoundingClientRect();
+    const x = right - 5;
+    const y = top + 8;
+    const action = screen.getByRole("button", { name: "Settle", exact: true });
+
+    await act(() => {
+      finger.start(x, y);
+      finger.move(x - 15, y + 30);
+      finger.move(x - 100, y + 130);
+      finger.end(x - 100, y + 130);
+    });
+    expect(action.query()).toBeNull();
+    await act(() => {
+      for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+        row.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pointerType: "mouse",
+            isPrimary: true,
+            button: 0,
+            buttons: type === "pointerup" ? 0 : 1,
+            clientX: type === "pointerdown" ? x : x - 90,
+            clientY: y,
+          }),
+        );
+      }
+    });
+    expect(action.query()).toBeNull();
+    const reveal = () =>
+      act(() => {
+        finger.start(x, y);
+        finger.move(x - 75, y);
+        finger.end(x - 75, y);
+      });
+    await reveal();
+    expect(action.query()).not.toBeNull();
+    const snooze = screen.getByRole("button", { name: "Snooze", exact: true });
+    await expect.element(snooze).toBeVisible();
+    await userEvent.click(snooze);
+    await expect.element(page.getByRole("menuitem", { name: "Custom…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(action).not.toBeInTheDocument();
+
+    await reveal();
+    expect(action.query()).not.toBeNull();
+    await act(() => {
+      document.body.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }),
+      );
+    });
+    expect(action.query()).toBeNull();
+
+    const endX = x - Math.max(180, width * 0.7);
+    await act(() => {
+      finger.start(x, y);
+      finger.move(endX, y);
+    });
+    expect(settle).not.toHaveBeenCalled();
+    await act(() => {
+      finger.end(endX, y);
+    });
+    expect(settle).toHaveBeenCalledExactlyOnceWith({ environmentId, input: { threadId } });
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("offers only Discard on drafts and honors cancellation even past the full swipe threshold", async () => {
+    mockOneThread();
+    const drafts = useComposerDraftStore.getState();
+    const draftId = DraftId.make("swipe-draft");
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      ThreadUndo.invalidate("discard", draftId);
+      useComposerDraftStore.setState(drafts, true);
+    });
+    const projectRef = project("active");
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(projectRef.environmentId, projectRef.id),
+      draftId,
+      {
+        threadId: ThreadId.make("draft-thread"),
+        createdAt: "2026-01-02T00:00:00.000Z",
+      },
+    );
+    drafts.setPrompt(draftId, "Please keep this draft");
+    await using screen = await renderSidebar();
+    const row = screen.getByTestId("sidebar-draft-row").element() as HTMLElement;
+    const finger = touchOn(row);
+    const { right, left, top } = row.getBoundingClientRect();
+    await act(() => {
+      finger.start(right, top);
+      finger.move(left, top);
+      finger.cancel();
+    });
+    expect(useComposerDraftStore.getState().getDraftSession(draftId)).not.toBeNull();
+    await act(() => {
+      finger.start(right, top);
+      finger.move(right - 35, top);
+      finger.end(right - 35, top);
+    });
+    await expect
+      .element(screen.getByRole("button", { name: "Discard", exact: true }))
+      .toBeVisible();
+    expect(screen.getByRole("button", { name: "Snooze", exact: true }).query()).toBeNull();
+    await act(() => {
+      finger.start(right - 65, top);
+      finger.move(left, top);
+      finger.end(left, top);
+    });
+    await expect.element(screen.getByTestId("sidebar-draft-row")).not.toBeInTheDocument();
+  });
 
   it("opens the menu under the row on a touch and hold", async () => {
     const show = mockOneThread();
