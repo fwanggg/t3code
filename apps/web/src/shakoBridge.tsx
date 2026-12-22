@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { environmentCatalog } from "./connection/catalog";
 import { connectPairing } from "./connection/onboarding";
-import { setShakoDevbox, type ShakoDevbox } from "./shakoDevbox";
+import { refusesSignIn, setShakoDevbox, type ShakoDevbox } from "./shakoDevbox";
 import type { AppRouter } from "./router";
 import { useEnvironments } from "./state/environments";
 import { environmentProjects } from "./state/projects";
@@ -15,7 +17,8 @@ import { useAtomCommand } from "./state/use-atom-command";
 
 // The bridge to the Shako workspace (github.com/fwanggg/shako, shako/docs/build.md), which shows this app in a frame
 // of the same origin. It asks to pair a VM (shako:pair), to forget one (shako:unpair), and sends the connected devbox
-// (shako:devbox). This app answers each request and reports its saved VMs (shako:environments).
+// (shako:devbox). This app answers each request and reports its saved VMs (shako:environments). When T3 Code in a VM
+// refuses this browser's sign-in, it says so (shako:refused): the workspace then pairs that VM again.
 
 interface PairMessage {
   readonly type: "shako:pair";
@@ -113,6 +116,28 @@ function ShakoFirstVisit({
   return null;
 }
 
+/** Tells the workspace once each time T3 Code on this host starts to refuse this browser's sign-in. */
+function ShakoRefusalWatch({
+  environmentId,
+  host,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly host: string;
+}) {
+  const state = AsyncResult.getOrElse(
+    useAtomValue(environmentCatalog.stateAtom(environmentId)),
+    () => AVAILABLE_CONNECTION_STATE,
+  );
+  const refused = refusesSignIn(state);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the parent page pairs the VM again when its sign-in is refused
+  useEffect(() => {
+    if (refused) postToWorkspace({ type: "shako:refused", host });
+  }, [refused, host]);
+
+  return null;
+}
+
 export function ShakoBridge({ router }: { readonly router: AppRouter }) {
   const { isReady, environments } = useEnvironments();
   const [visit, setVisit] = useState<FirstVisit | null>(null);
@@ -154,8 +179,10 @@ export function ShakoBridge({ router }: { readonly router: AppRouter }) {
       return;
     }
     if (!isPairMessage(event.data)) return;
+    const known = new Set(environments.map((e) => e.environmentId));
     const result = await pair({ host: event.data.host, pairingCode: event.data.credential });
-    if (result._tag === "Success") {
+    // A new sign-in for a saved VM (its old one was refused) keeps the page that is open.
+    if (result._tag === "Success" && !known.has(result.value)) {
       // T3's main page at once: never a thread or a page of the devbox before. Then the welcome page, if new.
       void router.navigate({ to: "/", replace: true });
       setVisit({ environmentId: result.value, fromPairing: true });
@@ -189,12 +216,26 @@ export function ShakoBridge({ router }: { readonly router: AppRouter }) {
       : null;
   const current = visit ?? loadVisit;
 
-  return current === null ? null : (
-    <ShakoFirstVisit
-      key={`${current.environmentId}:${current.fromPairing}`}
-      visit={current}
-      router={router}
-      onDone={endVisit}
-    />
+  return (
+    <>
+      {inFrame &&
+        environments.map((environment) =>
+          environment.displayUrl === null ? null : (
+            <ShakoRefusalWatch
+              key={environment.environmentId}
+              environmentId={environment.environmentId}
+              host={environment.displayUrl}
+            />
+          ),
+        )}
+      {current !== null && (
+        <ShakoFirstVisit
+          key={`${current.environmentId}:${current.fromPairing}`}
+          visit={current}
+          router={router}
+          onDone={endVisit}
+        />
+      )}
+    </>
   );
 }
