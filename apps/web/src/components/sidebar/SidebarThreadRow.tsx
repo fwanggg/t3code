@@ -11,6 +11,8 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { resolveThreadListSwipeActions } from "@t3tools/client-runtime/state/thread-list";
+import { SidebarSwipeRow } from "./SidebarSwipeRow";
 import { useTouchLongPress } from "~/hooks/useTouchLongPress";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
@@ -27,6 +29,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  threadRuntimeCanArchive,
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
   workingDurationShownMs,
@@ -497,22 +500,21 @@ function SidebarThreadTooltip({
   );
 }
 
-function SnoozeMenuButton(props: {
+type SnoozeMenuProps = {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
   onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   timestampFormat: TimestampFormat;
   environmentId: EnvironmentId;
   /** Set while the thread shows Woke: the button turns into the Woke alarm and the menu leads with Dismiss. */
   onDismissWoke: (() => void) | null;
-}) {
-  const { open, onOpenChange, onSnooze, timestampFormat, environmentId, onDismissWoke } = props;
+};
+
+function SnoozeMenuButton({
+  onOpenChange,
+  ...props
+}: SnoozeMenuProps & { onOpenChange: (open: boolean) => void }) {
+  const { open, onDismissWoke } = props;
   const gt = useGT();
-  const messages = useMessages();
-  const presets = open
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
-    : [];
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
       <SharedTooltipTrigger
@@ -542,51 +544,68 @@ function SnoozeMenuButton(props: {
           <ClockIcon className="size-3" />
         )}
       </SharedTooltipTrigger>
-      <MenuPopup side="bottom" align="end">
-        {onDismissWoke ? (
-          <>
-            <MenuItem
-              onClick={(event) => {
-                event.stopPropagation();
-                onDismissWoke();
-              }}
-            >
-              <T>Dismiss Woke notification</T>
-            </MenuItem>
-            <MenuSeparator />
-          </>
-        ) : null}
-        {presets.map((preset) => (
+      <SnoozeMenuPopup {...props} />
+    </Menu>
+  );
+}
+
+function SnoozeMenuPopup({
+  open,
+  onSnooze,
+  timestampFormat,
+  environmentId,
+  onDismissWoke,
+}: SnoozeMenuProps) {
+  const messages = useMessages();
+  const presets = open
+    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
+      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
+    : [];
+  return (
+    <MenuPopup side="bottom" align="end">
+      {onDismissWoke ? (
+        <>
           <MenuItem
-            key={preset.id}
             onClick={(event) => {
               event.stopPropagation();
-              const picked = pickSnoozePreset(
-                presets,
-                preset.id,
-                timestampFormat,
-                environmentId,
-                messages,
-              );
-              if (picked) onSnooze(picked);
+              onDismissWoke();
             }}
           >
-            {preset.label}
-            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+            <T>Dismiss Woke notification</T>
           </MenuItem>
-        ))}
-        {presets.length > 0 ? <MenuSeparator /> : null}
+          <MenuSeparator />
+        </>
+      ) : null}
+      {presets.map((preset) => (
         <MenuItem
-          onClick={async (event) => {
+          key={preset.id}
+          onClick={(event) => {
             event.stopPropagation();
-            const choice = await requestCustomSnooze();
-            if (choice) onSnooze(choice);
+            const picked = pickSnoozePreset(
+              presets,
+              preset.id,
+              timestampFormat,
+              environmentId,
+              messages,
+            );
+            if (picked) onSnooze(picked);
           }}
         >
-          <T>Custom…</T>
+          {preset.label}
+          <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
         </MenuItem>
-      </MenuPopup>
-    </Menu>
+      ))}
+      {presets.length > 0 ? <MenuSeparator /> : null}
+      <MenuItem
+        onClick={async (event) => {
+          event.stopPropagation();
+          const choice = await requestCustomSnooze();
+          if (choice) onSnooze(choice);
+        }}
+      >
+        <T>Custom…</T>
+      </MenuItem>
+    </MenuPopup>
   );
 }
 
@@ -940,6 +959,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onArchive?: (thread: SidebarThreadSummary) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1299,6 +1319,35 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
+  const { primary, secondary } = resolveThreadListSwipeActions({
+    variant: variantAction === "unsettle" ? "slim" : "card",
+    settlementSupported: props.settlementSupported,
+    snoozeSupported: props.snoozeSupported,
+    snoozable: showSnoozeButton,
+    snoozed: variantAction === "unsnooze",
+  });
+  const canSwipe =
+    primary === "archive"
+      ? props.onArchive && canOperateThread && threadRuntimeCanArchive(thread.runtime)
+      : canTriageThread && (primary !== "unsnooze" || props.snoozeSupported);
+  const swipeProps = {
+    primary: canSwipe && !props.preview && !isRenaming ? primary : null,
+    onPrimary: () => {
+      if (primary === "archive") props.onArchive?.(thread);
+      else if (primary === "unsnooze") onUnsnooze(threadRef);
+      else if (primary === "unsettle") onUnsettle(threadRef);
+      else onSettle(threadRef);
+    },
+    snoozeMenu: secondary ? (
+      <SnoozeMenuPopup
+        open
+        onSnooze={handleSnoozePreset}
+        timestampFormat={props.timestampFormat}
+        environmentId={thread.environmentId}
+        onDismissWoke={null}
+      />
+    ) : null,
+  };
   const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
@@ -1906,7 +1955,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ? props.snoozeSupported
         : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
     return (
-      <li
+      <SidebarSwipeRow
+        {...swipeProps}
         data-thread-item={threadKey}
         data-sidebar-section={props.section}
         {...sortableRootProps}
@@ -2171,12 +2221,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
-      </li>
+      </SidebarSwipeRow>
     );
   }
 
   return (
-    <li
+    <SidebarSwipeRow
+      {...swipeProps}
       data-thread-item={threadKey}
       data-sidebar-section={props.section}
       {...sortableRootProps}
@@ -2362,7 +2413,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
-    </li>
+    </SidebarSwipeRow>
   );
 });
 

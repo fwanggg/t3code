@@ -83,6 +83,15 @@ export class SidebarPointerSensor {
         );
         return;
       }
+      // On swipeable rows, a finger can still start a reorder by pulling right.
+      // Leave leftward movement to the row and vertical movement to native scrolling.
+      if (
+        this.pointer.pointerType === "touch" &&
+        (this.pointer.target as Element | null)?.closest("[data-swipe-row]")
+      ) {
+        if (Math.hypot(offset.x, offset.y) <= 10) return;
+        if (offset.x <= Math.abs(offset.y)) return this.cancel();
+      }
       this.phase = "dragging";
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("selectionchange", this.clearSelection);

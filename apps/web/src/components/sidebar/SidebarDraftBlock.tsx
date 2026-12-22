@@ -1,3 +1,4 @@
+import { SidebarSwipeRow } from "./SidebarSwipeRow";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -219,7 +220,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     onDiscard(draftId);
   };
   return (
-    <li className="list-none py-0.5">
+    <SidebarSwipeRow
+      className="list-none py-0.5"
+      primary="discard"
+      onPrimary={() => onDiscard(draftId)}
+    >
       <div
         role="button"
         tabIndex={0}
@@ -292,7 +297,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           </div>
         </div>
       </div>
-    </li>
+    </SidebarSwipeRow>
   );
 });
 
